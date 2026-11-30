@@ -5,7 +5,7 @@
   "description": "Interactive kinetic particle typography powered by Three.js and a 2D Eulerian fluid grid, easily customizable with your own text.",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "node scripts/dev.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "text": "node scripts/set-text.mjs"

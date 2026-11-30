@@ -43,34 +43,34 @@ npm run dev
 
 ---
 
-## ✍️ 如何更换成你自己喜欢的文字？（支持热更新）
+## ✍️ 如何更换成你自己喜欢的文字？（单窗口实时热更新）
 
-页面保持完全纯净，没有任何多余按钮，**所有换字操作均在终端中完成**（支持中文、英文及 1～3 行）。
+页面保持完全纯净，没有任何多余按钮，**所有换字操作均在终端中完成**（支持中文、英文及多行）。
 
-> [!IMPORTANT]
-> **运行过程中换字需要新开一个终端窗口：**
-> 由于 `npm run dev` 会占用当前终端窗口的前台，请**保持第一个终端不要关闭**，**新开第二个终端窗口**进入项目目录执行下方改字命令。
->
-> 命令执行完毕后会自动写入 `src/config.js` 和 `index.html`，Vite 会立即检测到文件变化并触发**浏览器热更新**，无需重启服务器即可实时看到新文字！（如果不想开两个窗口，也可以先在原窗口按 `Ctrl + C` 停掉服务，改完文字再重新运行 `npm run dev`。）
+### 方式一：在 `npm run dev` 同一个窗口里直接输入（最推荐）
 
-### 方式一：一行命令直接修改（推荐）
+启动 `npm run dev` 后，**不需要新开终端窗口**，直接在当前终端提示符 `输入新文字 >` 后打字并回车，页面就会**自动热更新**成你的新文字：
 
-```bash
-# 英文示例（两行）
-npm run text -- "Let nature take its course" "and feel with your heart"
-
-# 中文示例（两行）
-npm run text -- "顺其自然" "用心感受"
-
-# 单行示例
-npm run text -- "Stay Curious"
+```text
+输入新文字 > Hello World
+输入新文字 > 顺其自然 | 用心感受
+输入新文字 > reset
 ```
 
-### 方式二：交互式终端输入
+* **单行文字**：直接输入句子回车即可；
+* **多行文字**：用 `|`（或中文 `｜`）分隔不同行；
+* **恢复默认**：输入 `reset` 回车；
+* **退出服务**：输入 `q` 或按 `Ctrl + C`。
 
-直接运行下面的命令，按终端提示逐行输入并回车即可：
+### 方式二：独立命令行修改
+
+如果不想启动预览、只想直接修改源码文字，也可以单独运行：
 
 ```bash
+# 一行命令直接修改
+npm run text -- "Let nature take its course" "and feel with your heart"
+
+# 或交互式逐行输入
 npm run text
 ```
 
@@ -98,7 +98,9 @@ npm run text
 kinetic-type/
 ├── .github/workflows/deploy.yml  # GitHub Pages 自动部署配置
 ├── scripts/
-│   └── set-text.mjs              # 终端改字脚本 (npm run text)
+│   ├── dev.mjs                   # 单窗口交互式开发服务器 (npm run dev)
+│   ├── set-text.mjs              # 独立终端改字脚本 (npm run text)
+│   └── text-utils.mjs            # 文字配置读写工具
 ├── index.html                    # 极简页面入口与无障碍兜底文字
 ├── src/
 │   ├── config.js                 # 文字内容、字体与流体物理参数
