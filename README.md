@@ -76,9 +76,18 @@ npm run text -- "Let nature take its course" "and feel with your heart"
 npm run text
 ```
 
-### 方式三：手动修改配置文件
+### 方式三：直接编辑 `index.html`（单一数据源）
 
-也可以直接打开 [`src/config.js`](./src/config.js)，修改 `WORDMARK_CONFIG.lines` 数组后保存，浏览器同样会自动热更新。
+程序直接以 [`index.html`](./index.html) 中的 `[data-particle-line]` 作为唯一文字来源，打开并修改以下几行后保存，浏览器同样会自动热更新：
+
+```html
+<div class="wordmark-source" data-particle-source>
+  <p class="wordmark-line" data-particle-line>Let nature take its course</p>
+  <p class="wordmark-line" data-particle-line>and feel with your heart</p>
+</div>
+```
+
+> 方式一（终端输入）和方式二（`npm run text`）本质上都会自动同步改写 `index.html`，三种方式完全互通、互不冲突。
 
 ---
 
@@ -103,9 +112,8 @@ kinetic-type/
 │   ├── dev.mjs                   # 单窗口交互式开发服务器 (npm run dev)
 │   ├── set-text.mjs              # 独立终端改字脚本 (npm run text)
 │   └── text-utils.mjs            # 文字配置读写工具
-├── index.html                    # 极简页面入口与无障碍兜底文字
+├── index.html                    # 页面入口与唯一文字数据源 ([data-particle-line])
 ├── src/
-│   ├── config.js                 # 文字内容、字体与流体物理参数
 │   ├── style.css                 # 纯黑/纯白极简样式与 3D 透视倾斜
 │   ├── main.js                   # 页面入口
 │   └── engine/

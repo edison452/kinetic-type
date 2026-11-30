@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const rootDir = path.resolve(__dirname, '..');
-const configPath = path.join(rootDir, 'src', 'config.js');
 const htmlPath = path.join(rootDir, 'index.html');
 
 export const DEFAULT_LINES = [
@@ -20,29 +19,15 @@ function escapeHtml(str) {
     .replaceAll('"', '&quot;');
 }
 
-function escapeJsString(str) {
-  return str.replaceAll('\\', '\\\\').replaceAll("'", "\\'");
-}
-
 /**
- * 同步更新 src/config.js 与 index.html 中的文字内容
+ * 直接更新唯一数据源 index.html 中的 [data-particle-line] 文字、标题与无障碍标签
  */
 export function updateTextFiles(lines) {
   const cleaned = lines.map((s) => s.trim()).filter(Boolean);
   if (cleaned.length === 0) return [];
 
-  // 1. Update src/config.js
-  const configSrc = fs.readFileSync(configPath, 'utf8');
-  const linesBlock = cleaned.map((l) => `    '${escapeJsString(l)}',`).join('\n');
-  const updatedConfig = configSrc.replace(
-    /lines:\s*\[[\s\S]*?\],/,
-    `lines: [\n${linesBlock}\n  ],`
-  );
-  fs.writeFileSync(configPath, updatedConfig, 'utf8');
-
-  // 2. Update index.html fallback & title
   const htmlSrc = fs.readFileSync(htmlPath, 'utf8');
-  const fallbackHtml = cleaned
+  const linesHtml = cleaned
     .map((l) => `            <p class="wordmark-line" data-particle-line>${escapeHtml(l)}</p>`)
     .join('\n');
 
@@ -56,7 +41,7 @@ export function updateTextFiles(lines) {
   );
   updatedHtml = updatedHtml.replace(
     /<div class="wordmark-source" data-particle-source>[\s\S]*?<\/div>/,
-    `<div class="wordmark-source" data-particle-source>\n${fallbackHtml}\n          </div>`
+    `<div class="wordmark-source" data-particle-source>\n${linesHtml}\n          </div>`
   );
   fs.writeFileSync(htmlPath, updatedHtml, 'utf8');
 

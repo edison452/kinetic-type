@@ -64,14 +64,13 @@ function getThemeColor() {
 }
 
 export class ParticleWordmark {
-  constructor(root, config) {
+  constructor(root) {
     if (root.dataset.particleInitialized === 'true') return;
 
     this.root = root;
     this.canvas = root.querySelector('.wordmark-canvas');
     this.source = root.querySelector('[data-particle-source]');
     this.board = root.closest('.demo-card');
-    this.config = config;
 
     if (
       !this.canvas ||
@@ -140,26 +139,12 @@ export class ParticleWordmark {
     this.initialBuildComplete = false;
     this.entranceStartedAt = 0;
 
-    this.syncFallbackDom();
     this.bindEvents();
     this.resize(true);
     window.setTimeout(() => {
       this.initialBuildComplete = true;
     }, 1800);
     this.start();
-  }
-
-  syncFallbackDom() {
-    const lines = this.config?.lines || [];
-    if (!lines.length || !this.source) return;
-    this.source.innerHTML = '';
-    lines.forEach((line) => {
-      const p = document.createElement('p');
-      p.className = 'wordmark-line';
-      p.setAttribute('data-particle-line', '');
-      p.textContent = line;
-      this.source.appendChild(p);
-    });
   }
 
   sampleText() {
