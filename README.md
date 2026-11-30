@@ -79,31 +79,6 @@ npm run dev
 
 ---
 
-## 🧩 技术栈与项目结构
-
-* **核心技术**：Vite + 纯原生 ES Modules（零框架）+ Three.js（WebGL）+ 离屏 Canvas 2D 文字采样 + 2D 压力传播流体网格
-
-```text
-kinetic-type/
-├── .github/workflows/deploy.yml  # GitHub Pages 自动部署配置
-├── scripts/
-│   ├── dev.mjs                   # 单窗口交互式开发服务器 (npm run dev)
-│   ├── set-text.mjs              # 独立终端改字脚本 (npm run text)
-│   └── text-utils.mjs            # 文字配置读写工具
-├── index.html                    # 页面入口与唯一文字数据源 ([data-particle-line])
-├── src/
-│   ├── style.css                 # 纯黑/纯白极简样式与 3D 透视倾斜
-│   ├── main.js                   # 页面入口
-│   └── engine/
-│       ├── FluidGrid.js          # 2D 压力传播流体速度场
-│       └── ParticleWordmark.js   # 离屏 Canvas 采样 + Three.js 粒子引擎
-├── THIRD_PARTY_NOTICES.md        # 第三方开源许可说明
-├── vite.config.js                # Vite 构建配置
-└── package.json
-```
-
----
-
 ## 📄 开源协议
 
 本项目采用 [MIT License](./LICENSE) 开源，欢迎自由下载、修改、学习与分享。
