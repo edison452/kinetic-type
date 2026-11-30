@@ -1,193 +1,168 @@
 /**
- * 2D Eulerian Fluid Velocity Grid
- * 10px 单元格二维流体速度场：鼠标沿 6px 子步注入动量，通过半拉格朗日平流与 4 邻域扩散产生丝滑尾迹。
+ * 2D Pressure-Propagation Fluid Velocity Grid
+ * Adapted from the MIT-licensed fluid-grid model (see THIRD_PARTY_NOTICES.md).
+ *
+ * 10px 单元格二维速度场 + 8 邻域压力传播，还原大量粒子随轨迹大范围飘散、翻涌并缓慢衰减的流体手感。
  */
 export class FluidGrid {
-  constructor(width, height, cellSize = 10) {
-    this.cellSize = cellSize;
+  constructor(width, height, options = {}) {
+    this.cellSize = options.cellSize ?? 10;
+    this.forceRadius = options.forceRadius ?? 48;
+    this.pathStep = options.pathStep ?? 6;
+    this.pressureCoupling = options.pressureCoupling ?? 0.25;
+    this.fieldSpeedCap = options.fieldSpeedCap ?? 100;
+    this.decay = options.decay ?? 0.99;
     this.resize(width, height);
   }
 
   resize(width, height) {
     this.width = Math.max(1, width);
     this.height = Math.max(1, height);
-    this.cols = Math.max(4, Math.ceil(this.width / this.cellSize) + 1);
-    this.rows = Math.max(4, Math.ceil(this.height / this.cellSize) + 1);
-    const size = this.cols * this.rows;
+    this.cols = Math.max(1, Math.ceil(this.width / this.cellSize));
+    this.rows = Math.max(1, Math.ceil(this.height / this.cellSize));
+    const length = this.cols * this.rows;
 
-    this.vx = new Float32Array(size);
-    this.vy = new Float32Array(size);
-    this.nextVx = new Float32Array(size);
-    this.nextVy = new Float32Array(size);
+    this.fieldX = new Float32Array(length);
+    this.fieldY = new Float32Array(length);
+    this.nextFieldX = new Float32Array(length);
+    this.nextFieldY = new Float32Array(length);
+    this.pressure = new Float32Array(length);
   }
 
-  clear() {
-    this.vx.fill(0);
-    this.vy.fill(0);
-    this.nextVx.fill(0);
-    this.nextVy.fill(0);
+  cellIndex(column, row) {
+    const r = Math.min(this.rows - 1, Math.max(0, row));
+    const c = Math.min(this.cols - 1, Math.max(0, column));
+    return r * this.cols + c;
   }
 
-  /**
-   * 沿指针轨迹每 6px 子步注入动量，还原连续的流体尾迹扰动
-   */
-  injectLine(x0, y0, x1, y1, radius = 48, substep = 6) {
-    const dx = x1 - x0;
-    const dy = y1 - y0;
-    const dist = Math.hypot(dx, dy);
-    if (dist < 0.001) return;
+  injectPoint(x, y, deltaX, deltaY) {
+    const { cellSize, forceRadius, cols, rows, fieldX, fieldY } = this;
+    const left = Math.max(0, Math.floor((x - forceRadius) / cellSize));
+    const right = Math.min(cols - 1, Math.ceil((x + forceRadius) / cellSize));
+    const top = Math.max(0, Math.floor((y - forceRadius) / cellSize));
+    const bottom = Math.min(rows - 1, Math.ceil((y + forceRadius) / cellSize));
 
-    const steps = Math.max(1, Math.min(24, Math.ceil(dist / substep)));
-    const maxStepSpeed = 24;
-    const stepMag = Math.min(maxStepSpeed, (dist / steps) * 1.15);
-    const ix = (dx / dist) * stepMag;
-    const iy = (dy / dist) * stepMag;
-
-    for (let s = 1; s <= steps; s++) {
-      const t = s / steps;
-      this.injectPoint(x0 + dx * t, y0 + dy * t, ix, iy, radius);
-    }
-  }
-
-  injectPoint(px, py, forceX, forceY, radius = 48) {
-    const cellRadius = Math.ceil(radius / this.cellSize);
-    const cx = Math.floor(px / this.cellSize);
-    const cy = Math.floor(py / this.cellSize);
-    const radiusSq = radius * radius;
-
-    const minX = Math.max(1, cx - cellRadius);
-    const maxX = Math.min(this.cols - 2, cx + cellRadius);
-    const minY = Math.max(1, cy - cellRadius);
-    const maxY = Math.min(this.rows - 2, cy + cellRadius);
-
-    for (let gy = minY; gy <= maxY; gy++) {
-      const dy = gy * this.cellSize - py;
-      const rowOffset = gy * this.cols;
-      for (let gx = minX; gx <= maxX; gx++) {
-        const dx = gx * this.cellSize - px;
-        const dSq = dx * dx + dy * dy;
-        if (dSq >= radiusSq) continue;
-
-        const d = Math.sqrt(dSq);
-        const falloff = Math.pow(1 - d / radius, 1.5);
-        const idx = rowOffset + gx;
-        this.vx[idx] += forceX * falloff;
-        this.vy[idx] += forceY * falloff;
+    for (let row = top; row <= bottom; row++) {
+      for (let column = left; column <= right; column++) {
+        const centerX = column * cellSize;
+        const centerY = row * cellSize;
+        const dx = centerX - x;
+        const dy = centerY - y;
+        let distance = Math.hypot(dx, dy);
+        if (distance >= forceRadius) continue;
+        distance = Math.max(4, distance);
+        const multiplier = forceRadius / distance;
+        const index = row * cols + column;
+        fieldX[index] += deltaX * multiplier;
+        fieldY[index] += deltaY * multiplier;
       }
     }
   }
 
-  injectClickBurst(px, py, radius = 72, strength = 14) {
-    const cellRadius = Math.ceil(radius / this.cellSize);
-    const cx = Math.floor(px / this.cellSize);
-    const cy = Math.floor(py / this.cellSize);
-    const radiusSq = radius * radius;
-
-    const minX = Math.max(1, cx - cellRadius);
-    const maxX = Math.min(this.cols - 2, cx + cellRadius);
-    const minY = Math.max(1, cy - cellRadius);
-    const maxY = Math.min(this.rows - 2, cy + cellRadius);
-
-    for (let gy = minY; gy <= maxY; gy++) {
-      const dy = gy * this.cellSize - py;
-      const rowOffset = gy * this.cols;
-      for (let gx = minX; gx <= maxX; gx++) {
-        const dx = gx * this.cellSize - px;
-        const dSq = dx * dx + dy * dy;
-        if (dSq < 1 || dSq >= radiusSq) continue;
-
-        const d = Math.sqrt(dSq);
-        const falloff = 1 - d / radius;
-        const idx = rowOffset + gx;
-        this.vx[idx] += (dx / d) * strength * falloff;
-        this.vy[idx] += (dy / d) * strength * falloff;
-      }
+  injectPath(fromX, fromY, toX, toY) {
+    const deltaX = toX - fromX;
+    const deltaY = toY - fromY;
+    const steps = Math.max(1, Math.ceil(Math.hypot(deltaX, deltaY) / this.pathStep));
+    for (let step = 0; step <= steps; step++) {
+      const progress = step / steps;
+      this.injectPoint(fromX + deltaX * progress, fromY + deltaY * progress, deltaX, deltaY);
     }
   }
 
-  /**
-   * 半拉格朗日平流 + 4 邻域粘性扩散 + 微弱环境漂流 + 自然衰减（无条件稳定）
-   */
-  step(time, decay = 0.968, maxSpeed = 80) {
-    const { cols, rows, vx, vy, nextVx, nextVy } = this;
-    const maxCol = cols - 2.001;
-    const maxRow = rows - 2.001;
-    const phase = time * 0.5;
-    const advectScale = 0.13;
+  update(time) {
+    const {
+      cols,
+      rows,
+      cellSize,
+      pressureCoupling,
+      fieldSpeedCap,
+      decay,
+      fieldX,
+      fieldY,
+      nextFieldX,
+      nextFieldY,
+      pressure,
+    } = this;
 
-    for (let y = 1; y < rows - 1; y++) {
-      const row = y * cols;
-      const ny = y * 0.14;
-      for (let x = 1; x < cols - 1; x++) {
-        const i = row + x;
+    // Pass 1: ambient gentle drift + 8-neighbor Sobel pressure accumulation
+    for (let row = 0; row < rows; row++) {
+      for (let column = 0; column < cols; column++) {
+        const index = row * cols + column;
+        fieldX[index] += 0.005 * Math.sin(row * cellSize * 0.005 + time * 0.06);
+        fieldY[index] += 0.005 * Math.cos(column * cellSize * 0.005 - time * 0.066);
 
-        const srcX = Math.max(1, Math.min(maxCol, x - vx[i] * advectScale));
-        const srcY = Math.max(1, Math.min(maxRow, y - vy[i] * advectScale));
-        const x0 = Math.floor(srcX);
-        const y0 = Math.floor(srcY);
-        const tx = srcX - x0;
-        const ty = srcY - y0;
+        const upperLeft = this.cellIndex(column - 1, row - 1);
+        const left = this.cellIndex(column - 1, row);
+        const lowerLeft = this.cellIndex(column - 1, row + 1);
+        const upperRight = this.cellIndex(column + 1, row - 1);
+        const right = this.cellIndex(column + 1, row);
+        const lowerRight = this.cellIndex(column + 1, row + 1);
+        const up = this.cellIndex(column, row - 1);
+        const down = this.cellIndex(column, row + 1);
 
-        const i00 = y0 * cols + x0;
-        const i10 = i00 + 1;
-        const i01 = i00 + cols;
-        const i11 = i01 + 1;
+        const horizontal =
+          0.5 * fieldX[upperLeft] +
+          fieldX[left] +
+          0.5 * fieldX[lowerLeft] -
+          0.5 * fieldX[upperRight] -
+          fieldX[right] -
+          0.5 * fieldX[lowerRight];
+        const vertical =
+          0.5 * fieldY[upperLeft] +
+          fieldY[up] +
+          0.5 * fieldY[upperRight] -
+          0.5 * fieldY[lowerLeft] -
+          fieldY[down] -
+          0.5 * fieldY[lowerRight];
+        pressure[index] = (horizontal + vertical) * pressureCoupling;
+      }
+    }
 
-        const w00 = (1 - tx) * (1 - ty);
-        const w10 = tx * (1 - ty);
-        const w01 = (1 - tx) * ty;
-        const w11 = tx * ty;
+    // Pass 2: pressure gradient propagation + speed cap + 0.99 decay
+    for (let row = 0; row < rows; row++) {
+      for (let column = 0; column < cols; column++) {
+        const index = row * cols + column;
+        const upperLeft = this.cellIndex(column - 1, row - 1);
+        const left = this.cellIndex(column - 1, row);
+        const lowerLeft = this.cellIndex(column - 1, row + 1);
+        const upperRight = this.cellIndex(column + 1, row - 1);
+        const right = this.cellIndex(column + 1, row);
+        const lowerRight = this.cellIndex(column + 1, row + 1);
+        const up = this.cellIndex(column, row - 1);
+        const down = this.cellIndex(column, row + 1);
 
-        const advVx = vx[i00] * w00 + vx[i10] * w10 + vx[i01] * w01 + vx[i11] * w11;
-        const advVy = vy[i00] * w00 + vy[i10] * w10 + vy[i01] * w01 + vy[i11] * w11;
+        let velocityX =
+          fieldX[index] +
+          (0.5 * pressure[upperLeft] +
+            pressure[left] +
+            0.5 * pressure[lowerLeft] -
+            0.5 * pressure[upperRight] -
+            pressure[right] -
+            0.5 * pressure[lowerRight]) *
+            pressureCoupling;
+        let velocityY =
+          fieldY[index] +
+          (0.5 * pressure[upperLeft] +
+            pressure[up] +
+            0.5 * pressure[upperRight] -
+            0.5 * pressure[lowerLeft] -
+            pressure[down] -
+            0.5 * pressure[lowerRight]) *
+            pressureCoupling;
 
-        const avgVx = (vx[i - 1] + vx[i + 1] + vx[i - cols] + vx[i + cols]) * 0.25;
-        const avgVy = (vy[i - 1] + vy[i + 1] + vy[i - cols] + vy[i + cols]) * 0.25;
-
-        const driftX = Math.sin(ny + phase) * 0.0025;
-        const driftY = Math.cos(x * 0.14 - phase * 0.8) * 0.002;
-
-        let nvx = (advVx * 0.76 + avgVx * 0.24 + driftX) * decay;
-        let nvy = (advVy * 0.76 + avgVy * 0.24 + driftY) * decay;
-
-        const speedSq = nvx * nvx + nvy * nvy;
-        if (speedSq > maxSpeed * maxSpeed) {
-          const s = maxSpeed / Math.sqrt(speedSq);
-          nvx *= s;
-          nvy *= s;
+        const speed = Math.hypot(velocityX, velocityY);
+        if (speed > fieldSpeedCap) {
+          velocityX *= fieldSpeedCap / speed;
+          velocityY *= fieldSpeedCap / speed;
         }
-
-        nextVx[i] = nvx;
-        nextVy[i] = nvy;
+        nextFieldX[index] = velocityX * decay;
+        nextFieldY[index] = velocityY * decay;
       }
     }
 
-    this.vx = nextVx;
-    this.vy = nextVy;
-    this.nextVx = vx;
-    this.nextVy = vy;
-  }
-
-  sample(px, py, out) {
-    const gx = Math.max(0, Math.min(this.cols - 2.001, px / this.cellSize));
-    const gy = Math.max(0, Math.min(this.rows - 2.001, py / this.cellSize));
-
-    const x0 = Math.floor(gx);
-    const y0 = Math.floor(gy);
-    const tx = gx - x0;
-    const ty = gy - y0;
-
-    const i00 = y0 * this.cols + x0;
-    const i10 = i00 + 1;
-    const i01 = i00 + this.cols;
-    const i11 = i01 + 1;
-
-    const w00 = (1 - tx) * (1 - ty);
-    const w10 = tx * (1 - ty);
-    const w01 = (1 - tx) * ty;
-    const w11 = tx * ty;
-
-    out.x = this.vx[i00] * w00 + this.vx[i10] * w10 + this.vx[i01] * w01 + this.vx[i11] * w11;
-    out.y = this.vy[i00] * w00 + this.vy[i10] * w10 + this.vy[i01] * w01 + this.vy[i11] * w11;
+    this.fieldX = nextFieldX;
+    this.fieldY = nextFieldY;
+    this.nextFieldX = fieldX;
+    this.nextFieldY = fieldY;
   }
 }

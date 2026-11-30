@@ -1,7 +1,38 @@
-import * as THREE from 'three';
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  OrthographicCamera,
+  Points,
+  Scene,
+  ShaderMaterial,
+  WebGLRenderer,
+} from 'three';
 import { FluidGrid } from './FluidGrid.js';
 
-const VERTEX_SHADER = /* glsl */ `
+const DPR_CAP = 2;
+const CELL_SIZE = 10;
+const FORCE_RADIUS = 48;
+const PATH_STEP = 6;
+const FIELD_PICKUP = 0.06;
+const PRESSURE_COUPLING = 0.25;
+const FIELD_SPEED_CAP = 100;
+const PARTICLE_SPEED_CAP = 30;
+const PARTICLE_DAMPING = 0.4;
+const RETURN_SPEED_THRESHOLD = 0.5;
+const RETURN_RAMP_SECONDS = 0.05;
+const RETURN_FORCE = 50;
+const RETURN_INITIAL_STRENGTH = 0.15;
+const DESKTOP_POINT_SIZE = 1.6;
+const MOBILE_POINT_SIZE = 1;
+const TEXT_SAMPLE_COVERAGE = 0.7;
+const MAX_PARTICLES_DESKTOP = 140_000;
+const MAX_PARTICLES_MOBILE = 54_000;
+const BOARD_MAX_TILT_DEG = 2.8;
+const BOARD_TILT_EASING = 0.08;
+const BOARD_DRIFT_PX = 1.2;
+
+const POINT_VERTEX_SHADER = /* glsl */ `
   attribute float aSize;
   attribute float aAlpha;
   varying float vAlpha;
@@ -13,7 +44,7 @@ const VERTEX_SHADER = /* glsl */ `
   }
 `;
 
-const FRAGMENT_SHADER = /* glsl */ `
+const POINT_FRAGMENT_SHADER = /* glsl */ `
   precision mediump float;
   uniform vec3 uColor;
   varying float vAlpha;
@@ -23,525 +54,480 @@ const FRAGMENT_SHADER = /* glsl */ `
   }
 `;
 
+function getThemeColor() {
+  const raw = getComputedStyle(document.documentElement).getPropertyValue('--text').trim();
+  try {
+    return new Color(raw || '#ffffff');
+  } catch {
+    return new Color('#ffffff');
+  }
+}
+
 export class ParticleWordmark {
-  constructor(container, config) {
-    this.container = container;
-    this.canvas = container.querySelector('.wordmark-canvas');
-    this.cardEl = document.getElementById('demo-card');
+  constructor(root, config) {
+    if (root.dataset.particleInitialized === 'true') return;
+
+    this.root = root;
+    this.canvas = root.querySelector('.wordmark-canvas');
+    this.source = root.querySelector('[data-particle-source]');
+    this.board = root.closest('.demo-card');
     this.config = config;
-    this.lines = [...config.lines];
 
-    this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    this.isVisible = true;
-    this.isRunning = false;
-    this.rafId = null;
-
-    this.width = 0;
-    this.height = 0;
-    this.dpr = 1;
-    this.particleCount = 0;
-
-    this.introElapsed = 0;
-    this.introActive = true;
-
-    this.pointer = { x: 0, y: 0, prevX: 0, prevY: 0, active: false };
-    this.tilt = {
-      x: 0,
-      y: 0,
-      targetX: 0,
-      targetY: 0,
-      driftX: 0,
-      driftY: 0,
-      targetDriftX: 0,
-      targetDriftY: 0,
-    };
-    this.sampleVec = { x: 0, y: 0 };
-
-    if (this.reducedMotion) {
-      this.syncFallbackDom();
+    if (
+      !this.canvas ||
+      !this.source ||
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
       return;
     }
 
-    this.initThree();
-    this.bindEvents();
+    root.dataset.particleInitialized = 'true';
+
+    try {
+      this.renderer = new WebGLRenderer({
+        canvas: this.canvas,
+        alpha: true,
+        antialias: true,
+        powerPreference: 'high-performance',
+      });
+    } catch {
+      return;
+    }
+
+    this.renderer.setClearColor(0x000000, 0);
+    this.scene = new Scene();
+    this.camera = new OrthographicCamera();
+    this.points = null;
+    this.geometry = null;
+    this.material = null;
+
+    this.width = 1;
+    this.height = 1;
+    this.particleCount = 0;
+    this.positions = new Float32Array(0);
+    this.homes = new Float32Array(0);
+    this.particleVelocities = new Float32Array(0);
+    this.returnStartedAt = new Float64Array(0);
+
+    this.fluid = new FluidGrid(1, 1, {
+      cellSize: CELL_SIZE,
+      forceRadius: FORCE_RADIUS,
+      pathStep: PATH_STEP,
+      pressureCoupling: PRESSURE_COUPLING,
+      fieldSpeedCap: FIELD_SPEED_CAP,
+      decay: 0.99,
+    });
+
+    this.sampleCanvas = document.createElement('canvas');
+    this.sampleContext = this.sampleCanvas.getContext('2d', { willReadFrequently: true });
+
+    this.pointerX = -9999;
+    this.pointerY = -9999;
+    this.previousX = -9999;
+    this.previousY = -9999;
+    this.hasPointer = false;
+
+    this.boardTargetX = 0;
+    this.boardTargetY = 0;
+    this.boardCurrentX = 0;
+    this.boardCurrentY = 0;
+
+    this.animationFrame = 0;
+    this.lastFrameAt = performance.now();
+    this.running = false;
+    this.inView = true;
+    this.resizeTimer = 0;
+    this.initialBuildComplete = false;
+    this.entranceStartedAt = 0;
+
     this.syncFallbackDom();
-    this.rebuild();
+    this.bindEvents();
+    this.resize(true);
+    window.setTimeout(() => {
+      this.initialBuildComplete = true;
+    }, 1800);
     this.start();
   }
 
-  initThree() {
-    this.renderer = new THREE.WebGLRenderer({
-      canvas: this.canvas,
-      alpha: true,
-      antialias: true,
-      powerPreference: 'high-performance',
-    });
-    this.renderer.setClearColor(0x000000, 0);
-
-    this.scene = new THREE.Scene();
-    this.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
-    this.camera.position.z = 1;
-
-    const textColor = getComputedStyle(document.documentElement).getPropertyValue('--text').trim() || '#ffffff';
-    this.uniforms = {
-      uColor: { value: new THREE.Color(textColor) },
-    };
-
-    this.material = new THREE.ShaderMaterial({
-      vertexShader: VERTEX_SHADER,
-      fragmentShader: FRAGMENT_SHADER,
-      uniforms: this.uniforms,
-      transparent: true,
-      depthTest: false,
-      depthWrite: false,
-      toneMapped: false,
-    });
-  }
-
   syncFallbackDom() {
-    const sourceEl = this.container.querySelector('[data-particle-source]');
-    if (!sourceEl) return;
-    sourceEl.innerHTML = '';
-    this.lines.forEach((line) => {
+    const lines = this.config?.lines || [];
+    if (!lines.length || !this.source) return;
+    this.source.innerHTML = '';
+    lines.forEach((line) => {
       const p = document.createElement('p');
       p.className = 'wordmark-line';
       p.setAttribute('data-particle-line', '');
       p.textContent = line;
-      sourceEl.appendChild(p);
+      this.source.appendChild(p);
     });
   }
 
-  rebuild() {
-    const rect = this.container.getBoundingClientRect();
-    this.width = Math.max(320, Math.floor(rect.width || window.innerWidth));
-    this.height = Math.max(240, Math.floor(rect.height || window.innerHeight));
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+  sampleText() {
+    const ctx = this.sampleContext;
+    if (!ctx) return new Float32Array(0);
 
-    this.renderer.setPixelRatio(this.dpr);
-    this.renderer.setSize(this.width, this.height, false);
-
-    this.camera.left = -this.width / 2;
-    this.camera.right = this.width / 2;
-    this.camera.top = this.height / 2;
-    this.camera.bottom = -this.height / 2;
-    this.camera.updateProjectionMatrix();
-
-    this.fluid = new FluidGrid(this.width, this.height, this.config.physics.gridCellSize);
-
-    const sampled = this.sampleTypography();
-    this.buildGeometry(sampled);
-
-    this.container.classList.add('is-live');
-    this.container.dataset.particleInitialized = 'true';
-    this.container.dataset.particleCount = String(this.particleCount);
-  }
-
-  sampleTypography() {
-    const { typography, physics } = this.config;
-    const isNarrow = this.width < 640;
-    const maxParticles = isNarrow ? physics.maxParticlesMobile : physics.maxParticlesDesktop;
-    const coverage = isNarrow ? physics.coverageMobile : physics.coverageDesktop;
-
-    const offscreen = document.createElement('canvas');
-    offscreen.width = this.width;
-    offscreen.height = this.height;
-    const ctx = offscreen.getContext('2d', { willReadFrequently: true });
-
-    let fontSize = Math.min(this.width * 0.125, this.height * 0.24, 152);
-    const maxAllowedWidth = this.width * typography.maxWidthRatio;
-    const minFontSize = 22;
-
-    const measureLongest = (size) => {
-      ctx.font = `${typography.fontWeight} ${size}px ${typography.fontFamily}`;
-      let longest = 0;
-      for (const line of this.lines) {
-        const metrics = ctx.measureText(line);
-        const spacing = line.length * size * typography.letterSpacing;
-        longest = Math.max(longest, metrics.width + spacing);
-      }
-      return longest;
-    };
-
-    while (fontSize > minFontSize && measureLongest(fontSize) > maxAllowedWidth) {
-      fontSize *= 0.94;
-    }
-
-    const maxBlockHeight = this.height * 0.60;
-    const lineStep = fontSize * typography.lineHeight;
-    if (lineStep * this.lines.length > maxBlockHeight) {
-      fontSize *= maxBlockHeight / (lineStep * this.lines.length);
-    }
-
-    ctx.clearRect(0, 0, this.width, this.height);
-    ctx.fillStyle = '#ffffff';
+    const { width, height } = this;
+    this.sampleCanvas.width = width;
+    this.sampleCanvas.height = height;
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = '#fff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `${typography.fontWeight} ${fontSize}px ${typography.fontFamily}`;
 
-    const finalLineStep = fontSize * typography.lineHeight;
-    const totalH = finalLineStep * (this.lines.length - 1);
-    const startY = this.height * 0.5 - totalH * 0.5;
+    const sourceStyle = getComputedStyle(this.source);
+    const family = sourceStyle.fontFamily || getComputedStyle(document.body).fontFamily;
+    const weight = sourceStyle.fontWeight || '760';
+    const lines = Array.from(this.source.querySelectorAll('[data-particle-line]'))
+      .map((el) => el.textContent?.trim() || '')
+      .filter(Boolean);
+    if (lines.length === 0) lines.push('Let nature take its course');
 
-    this.lines.forEach((line, idx) => {
-      const y = startY + idx * finalLineStep;
-      this.drawTrackedText(ctx, line, this.width * 0.5, y, fontSize * typography.letterSpacing);
-    });
-
-    const imageData = ctx.getImageData(0, 0, this.width, this.height).data;
-
-    let rawCount = 0;
-    for (let i = 3; i < imageData.length; i += 4) {
-      if (imageData[i] > 52) rawCount++;
+    let fontSize = Math.min(height * (lines.length > 1 ? 0.19 : 0.34), width / 4.5, 132);
+    ctx.font = `${weight} ${fontSize}px ${family}`;
+    const measured = Math.max(...lines.map((line) => ctx.measureText(line).width));
+    if (measured > width * 0.94) {
+      fontSize *= (width * 0.94) / measured;
+      ctx.font = `${weight} ${fontSize}px ${family}`;
     }
 
-    const effectiveCoverage = Math.min(coverage, maxParticles / Math.max(1, rawCount));
-    const points = [];
+    const lineHeight = fontSize * 1.04;
+    lines.forEach((line, index) => {
+      const y = height / 2 + (index - (lines.length - 1) / 2) * lineHeight;
+      ctx.fillText(line, width / 2, y);
+    });
 
-    for (let y = 0; y < this.height; y++) {
-      const rowOffset = y * this.width * 4;
-      for (let x = 0; x < this.width; x++) {
-        const alphaByte = imageData[rowOffset + x * 4 + 3];
-        if (alphaByte <= 52) continue;
+    const pixels = ctx.getImageData(0, 0, width, height).data;
+    const mobile = width < 640;
+    const cap = mobile ? MAX_PARTICLES_MOBILE : MAX_PARTICLES_DESKTOP;
+    const step = mobile ? 1.35 : 1;
+    const sampled = [];
 
-        const hash = ((x * 17 + y * 31) % 100) / 100;
-        if (hash >= effectiveCoverage) continue;
+    for (let y = 0; y < height; y += step) {
+      const sampleY = Math.floor(y);
+      for (let x = 0; x < width; x += step) {
+        const sampleX = Math.floor(x);
+        const alpha = pixels[(sampleY * width + sampleX) * 4 + 3];
+        if (alpha <= 52 || sampled.length / 3 >= cap) continue;
 
-        points.push({
-          x: x + (Math.random() - 0.5) * 0.85,
-          y: y + (Math.random() - 0.5) * 0.85,
-          alpha: Math.min(1, alphaByte / 255),
-        });
+        const coverage = mobile ? 0.78 : TEXT_SAMPLE_COVERAGE;
+        const sampleHash = ((sampleX * 17 + sampleY * 31) % 100) / 100;
+        if (sampleHash >= coverage) continue;
 
-        if (points.length >= maxParticles) break;
+        sampled.push(
+          x - width / 2 + (Math.random() - 0.5) * step * 2.4,
+          height / 2 - y + (Math.random() - 0.5) * step * 2.4,
+          0
+        );
       }
-      if (points.length >= maxParticles) break;
     }
 
-    return points;
+    return new Float32Array(sampled);
   }
 
-  drawTrackedText(ctx, text, centerX, y, trackingPx) {
-    if (Math.abs(trackingPx) < 0.25) {
-      ctx.fillText(text, centerX, y);
-      return;
-    }
-    const chars = Array.from(text);
-    const widths = chars.map((ch) => ctx.measureText(ch).width);
-    const totalWidth = widths.reduce((a, b) => a + b, 0) + trackingPx * Math.max(0, chars.length - 1);
-    let cursorX = centerX - totalWidth * 0.5;
-    ctx.textAlign = 'left';
-    for (let i = 0; i < chars.length; i++) {
-      ctx.fillText(chars[i], cursorX, y);
-      cursorX += widths[i] + trackingPx;
-    }
-    ctx.textAlign = 'center';
+  disposePoints() {
+    if (this.points) this.scene.remove(this.points);
+    this.geometry?.dispose();
+    this.material?.dispose();
+    this.points = null;
+    this.geometry = null;
+    this.material = null;
   }
 
-  buildGeometry(points) {
-    if (this.pointsMesh) {
-      this.scene.remove(this.pointsMesh);
-      this.pointsMesh.geometry.dispose();
-    }
+  rebuild(playEntrance) {
+    const sampled = this.sampleText();
+    if (sampled.length === 0) return false;
 
-    const count = points.length;
-    this.particleCount = count;
+    this.particleCount = sampled.length / 3;
+    this.positions = new Float32Array(sampled.length);
+    this.homes = new Float32Array(sampled);
+    this.particleVelocities = new Float32Array(sampled.length);
+    this.returnStartedAt = new Float64Array(this.particleCount);
+    this.returnStartedAt.fill(-1);
 
-    this.homeX = new Float32Array(count);
-    this.homeY = new Float32Array(count);
-    this.startX = new Float32Array(count);
-    this.startY = new Float32Array(count);
-    this.posX = new Float32Array(count);
-    this.posY = new Float32Array(count);
-    this.velX = new Float32Array(count);
-    this.velY = new Float32Array(count);
-    this.returnBlend = new Float32Array(count).fill(1);
+    const grainSizes = new Float32Array(this.particleCount);
+    const grainAlphas = new Float32Array(this.particleCount);
+    this.entranceStartedAt = performance.now() / 1000;
 
-    const positions = new Float32Array(count * 3);
-    const sizes = new Float32Array(count);
-    const alphas = new Float32Array(count);
+    const ratio = Math.min(window.devicePixelRatio || 1, DPR_CAP);
+    const basePointSize =
+      window.innerWidth <= 1024 ? MOBILE_POINT_SIZE : DESKTOP_POINT_SIZE;
 
-    // Crisp pixel-grain size matching voidtype (1.6 * dpr desktop, 1.0 * dpr <=1024px)
-    const pointSize = (this.width <= 1024 ? 1.0 : 1.6) * this.dpr;
-    const halfW = this.width * 0.5;
-    const halfH = this.height * 0.5;
-
-    for (let i = 0; i < count; i++) {
-      const p = points[i];
-      this.homeX[i] = p.x;
-      this.homeY[i] = p.y;
-
-      // Scatter across right & vertical field for 1.75s cubic ease-out gather
-      const sx = p.x + Math.random() * this.width * 0.42;
-      const sy = p.y + (Math.random() - 0.5) * this.height * 0.65;
-
-      this.startX[i] = sx;
-      this.startY[i] = sy;
-      this.posX[i] = sx;
-      this.posY[i] = sy;
-
-      positions[i * 3 + 0] = sx - halfW;
-      positions[i * 3 + 1] = halfH - sy;
-      positions[i * 3 + 2] = 0;
-
-      sizes[i] = pointSize;
-      alphas[i] = p.alpha;
-    }
-
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geometry.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
-    geometry.setAttribute('aAlpha', new THREE.BufferAttribute(alphas, 1));
-
-    this.positionAttr = geometry.attributes.position;
-
-    this.pointsMesh = new THREE.Points(geometry, this.material);
-    this.pointsMesh.frustumCulled = false;
-    this.scene.add(this.pointsMesh);
-
-    this.introElapsed = 0;
-    this.introActive = true;
-  }
-
-  bindEvents() {
-    const getLocalPos = (e) => {
-      const rect = this.container.getBoundingClientRect();
-      return {
-        x: e.clientX - rect.left,
-        y: e.clientY - rect.top,
-      };
-    };
-
-    this.container.addEventListener(
-      'pointerenter',
-      (e) => {
-        const pt = getLocalPos(e);
-        this.pointer.x = pt.x;
-        this.pointer.y = pt.y;
-        this.pointer.prevX = pt.x;
-        this.pointer.prevY = pt.y;
-        this.pointer.active = true;
-      },
-      { passive: true }
-    );
-
-    this.container.addEventListener(
-      'pointermove',
-      (e) => {
-        const pt = getLocalPos(e);
-        if (!this.pointer.active) {
-          this.pointer.prevX = pt.x;
-          this.pointer.prevY = pt.y;
-          this.pointer.active = true;
-        }
-
-        if (this.fluid) {
-          this.fluid.injectLine(
-            this.pointer.prevX,
-            this.pointer.prevY,
-            pt.x,
-            pt.y,
-            this.config.physics.pointerRadius,
-            this.config.physics.pointerSubstep
-          );
-        }
-
-        this.pointer.prevX = pt.x;
-        this.pointer.prevY = pt.y;
-        this.pointer.x = pt.x;
-        this.pointer.y = pt.y;
-
-        // Subtle 3D perspective card tilt (max 2.8deg, max drift 1.2px)
-        const nx = (pt.x / Math.max(1, this.width)) * 2 - 1;
-        const ny = (pt.y / Math.max(1, this.height)) * 2 - 1;
-        this.tilt.targetX = -ny * 2.8;
-        this.tilt.targetY = nx * 2.8;
-        this.tilt.targetDriftX = nx * 1.2;
-        this.tilt.targetDriftY = ny * 1.2;
-      },
-      { passive: true }
-    );
-
-    this.container.addEventListener(
-      'pointerleave',
-      () => {
-        this.pointer.active = false;
-        this.tilt.targetX = 0;
-        this.tilt.targetY = 0;
-        this.tilt.targetDriftX = 0;
-        this.tilt.targetDriftY = 0;
-      },
-      { passive: true }
-    );
-
-    this.container.addEventListener('click', (e) => {
-      const pt = getLocalPos(e);
-      if (this.fluid) {
-        this.fluid.injectClickBurst(pt.x, pt.y, 76, 15);
+    for (let index = 0; index < this.particleCount; index++) {
+      const offset = index * 3;
+      if (playEntrance) {
+        const distance = this.width * (0.34 + Math.random() * 0.36);
+        this.positions[offset] = this.homes[offset] + distance + (Math.random() - 0.5) * 90;
+        this.positions[offset + 1] =
+          this.homes[offset + 1] + (Math.random() - 0.5) * this.height * 0.46;
+      } else {
+        this.positions[offset] = this.homes[offset];
+        this.positions[offset + 1] = this.homes[offset + 1];
       }
+      this.positions[offset + 2] = 0;
+      grainSizes[index] = basePointSize * ratio;
+      grainAlphas[index] = 1;
+    }
+
+    this.disposePoints();
+    this.geometry = new BufferGeometry();
+    this.geometry.setAttribute('position', new BufferAttribute(this.positions, 3));
+    this.geometry.setAttribute('aSize', new BufferAttribute(grainSizes, 1));
+    this.geometry.setAttribute('aAlpha', new BufferAttribute(grainAlphas, 1));
+
+    this.material = new ShaderMaterial({
+      uniforms: { uColor: { value: getThemeColor() } },
+      vertexShader: POINT_VERTEX_SHADER,
+      fragmentShader: POINT_FRAGMENT_SHADER,
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+      toneMapped: false,
     });
 
-    let resizeTimer = null;
-    this.resizeObserver = new ResizeObserver(() => {
-      clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(() => this.rebuild(), 180);
-    });
-    this.resizeObserver.observe(this.container);
+    this.points = new Points(this.geometry, this.material);
+    this.points.frustumCulled = false;
+    this.scene.add(this.points);
 
-    this.intersectionObserver = new IntersectionObserver(
-      (entries) => {
-        this.isVisible = entries[0]?.isIntersecting ?? true;
-        if (this.isVisible) this.start();
-        else this.stop();
-      },
-      { threshold: 0.01 }
-    );
-    this.intersectionObserver.observe(this.container);
-
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden) this.stop();
-      else if (this.isVisible) this.start();
-    });
-
-    this.canvas.addEventListener('webglcontextlost', (e) => {
-      e.preventDefault();
-      this.stop();
-    });
+    this.root.dataset.particleCount = String(this.particleCount);
+    this.root.dataset.particleRenderer = 'continuous-fluid-grid';
+    this.root.dataset.particleReturnMode = 'source-order-speed-handoff';
+    return true;
   }
+
+  handlePointer = (event) => {
+    const bounds = this.root.getBoundingClientRect();
+    const nextX = ((event.clientX - bounds.left) / Math.max(1, bounds.width)) * this.width;
+    const nextY = ((event.clientY - bounds.top) / Math.max(1, bounds.height)) * this.height;
+    if (nextX < 0 || nextY < 0 || nextX > this.width || nextY > this.height) return;
+
+    this.pointerX = nextX;
+    this.pointerY = nextY;
+    if (!this.hasPointer) {
+      this.previousX = nextX;
+      this.previousY = nextY;
+    }
+    this.hasPointer = true;
+
+    const isTouch = 'pointerType' in event && event.pointerType === 'touch';
+    if (!isTouch) {
+      this.boardTargetX = (nextX / this.width - 0.5) * 2;
+      this.boardTargetY = (nextY / this.height - 0.5) * 2;
+    }
+  };
+
+  injectPointerFrame() {
+    if (!this.hasPointer) return;
+    if (this.pointerX !== this.previousX || this.pointerY !== this.previousY) {
+      this.fluid.injectPath(this.previousX, this.previousY, this.pointerX, this.pointerY);
+    }
+    this.previousX = this.pointerX;
+    this.previousY = this.pointerY;
+  }
+
+  updateBoardTilt() {
+    this.boardCurrentX += (this.boardTargetX - this.boardCurrentX) * BOARD_TILT_EASING;
+    this.boardCurrentY += (this.boardTargetY - this.boardCurrentY) * BOARD_TILT_EASING;
+
+    const tiltX = -this.boardCurrentY * BOARD_MAX_TILT_DEG;
+    const tiltY = this.boardCurrentX * BOARD_MAX_TILT_DEG;
+    const driftX = this.boardCurrentX * BOARD_DRIFT_PX;
+    const driftY = this.boardCurrentY * BOARD_DRIFT_PX;
+
+    this.board?.style.setProperty('--board-tilt-x', `${tiltX.toFixed(3)}deg`);
+    this.board?.style.setProperty('--board-tilt-y', `${tiltY.toFixed(3)}deg`);
+    this.board?.style.setProperty('--board-drift-x', `${driftX.toFixed(3)}px`);
+    this.board?.style.setProperty('--board-drift-y', `${driftY.toFixed(3)}px`);
+  }
+
+  updateParticles(time, delta) {
+    const {
+      particleCount,
+      positions,
+      homes,
+      particleVelocities,
+      returnStartedAt,
+      width,
+      height,
+      fluid,
+    } = this;
+
+    const { cols, rows, fieldX, fieldY } = fluid;
+    let movingParticles = 0;
+    let maximumDisplacement = 0;
+
+    for (let index = 0; index < particleCount; index++) {
+      const offset = index * 3;
+      const entranceAge = time - this.entranceStartedAt;
+      if (!this.initialBuildComplete && entranceAge < 1.75) {
+        const progress = Math.min(1, Math.max(0, entranceAge / 1.75));
+        const eased = 1 - Math.pow(1 - progress, 3);
+        const settle = 0.018 + eased * 0.075;
+        positions[offset] += (homes[offset] - positions[offset]) * settle;
+        positions[offset + 1] += (homes[offset + 1] - positions[offset + 1]) * settle;
+        particleVelocities[offset] = 0;
+        particleVelocities[offset + 1] = 0;
+        continue;
+      }
+
+      const screenX = Math.min(width - 1, Math.max(0, positions[offset] + width / 2));
+      const screenY = Math.min(height - 1, Math.max(0, height / 2 - positions[offset + 1]));
+      const column = Math.min(cols - 1, Math.max(0, Math.floor(screenX / CELL_SIZE)));
+      const row = Math.min(rows - 1, Math.max(0, Math.floor(screenY / CELL_SIZE)));
+      const index00 = fluid.cellIndex(column, row);
+      const index10 = fluid.cellIndex(column + 1, row);
+      const index01 = fluid.cellIndex(column, row + 1);
+      const fractionX = (screenX % CELL_SIZE) / CELL_SIZE;
+      const fractionY = (screenY % CELL_SIZE) / CELL_SIZE;
+
+      let speed = Math.hypot(particleVelocities[offset], particleVelocities[offset + 1]);
+      if (speed > RETURN_SPEED_THRESHOLD) {
+        returnStartedAt[index] = -1;
+      } else if (returnStartedAt[index] < 0) {
+        returnStartedAt[index] = time;
+      }
+
+      if (returnStartedAt[index] >= 0) {
+        const returnAge = Math.min(1, (time - returnStartedAt[index]) / RETURN_RAMP_SECONDS);
+        const smoothReturn = returnAge * returnAge * (3 - 2 * returnAge);
+        const spring =
+          RETURN_FORCE *
+          delta *
+          (RETURN_INITIAL_STRENGTH + (1 - RETURN_INITIAL_STRENGTH) * smoothReturn);
+        particleVelocities[offset] += (homes[offset] - positions[offset]) * spring;
+        particleVelocities[offset + 1] += (homes[offset + 1] - positions[offset + 1]) * spring;
+      }
+
+      // Source-order speed handoff: apply damped velocity check first, then pick up current fluid field
+      particleVelocities[offset] +=
+        ((1 - fractionX) * fieldX[index00] +
+          fractionX * fieldX[index10] +
+          fractionY * fieldX[index01]) *
+        FIELD_PICKUP;
+      particleVelocities[offset + 1] -=
+        ((1 - fractionY) * fieldY[index00] +
+          fractionX * fieldY[index10] +
+          fractionY * fieldY[index01]) *
+        FIELD_PICKUP;
+
+      speed = Math.hypot(particleVelocities[offset], particleVelocities[offset + 1]);
+      if (speed > PARTICLE_SPEED_CAP) {
+        particleVelocities[offset] *= PARTICLE_SPEED_CAP / speed;
+        particleVelocities[offset + 1] *= PARTICLE_SPEED_CAP / speed;
+      }
+
+      positions[offset] += particleVelocities[offset];
+      positions[offset + 1] += particleVelocities[offset + 1];
+      particleVelocities[offset] *= PARTICLE_DAMPING;
+      particleVelocities[offset + 1] *= PARTICLE_DAMPING;
+
+      const displacement = Math.hypot(
+        positions[offset] - homes[offset],
+        positions[offset + 1] - homes[offset + 1]
+      );
+      if (displacement > 0.5) movingParticles++;
+      if (displacement > maximumDisplacement) maximumDisplacement = displacement;
+    }
+
+    this.root.dataset.particleMovingCount = String(movingParticles);
+    this.root.dataset.particleMaxDisplacement = maximumDisplacement.toFixed(2);
+    const attribute = this.geometry?.getAttribute('position');
+    if (attribute) attribute.needsUpdate = true;
+  }
+
+  animate = (now) => {
+    if (!this.running) return;
+    const time = now / 1000;
+    const delta = Math.min(0.05, Math.max(0.001, (now - this.lastFrameAt) / 1000));
+    this.lastFrameAt = now;
+
+    this.updateBoardTilt();
+    this.injectPointerFrame();
+    this.fluid.update(time);
+    this.updateParticles(time, delta);
+    this.renderer.render(this.scene, this.camera);
+
+    this.animationFrame = requestAnimationFrame(this.animate);
+  };
 
   start() {
-    if (this.isRunning || this.reducedMotion) return;
-    this.isRunning = true;
-    this.lastTime = performance.now();
-    this.tick(this.lastTime);
+    if (this.running || !this.inView || document.hidden) return;
+    this.running = true;
+    this.lastFrameAt = performance.now();
+    this.animationFrame = requestAnimationFrame(this.animate);
   }
 
   stop() {
-    this.isRunning = false;
-    if (this.rafId) {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = null;
+    this.running = false;
+    cancelAnimationFrame(this.animationFrame);
+  }
+
+  resize(playEntrance = false) {
+    this.width = Math.max(1, Math.round(this.root.clientWidth));
+    this.height = Math.max(1, Math.round(this.root.clientHeight));
+    if (this.width < 10 || this.height < 10) return;
+
+    const ratio = Math.min(window.devicePixelRatio || 1, DPR_CAP);
+    this.renderer.setPixelRatio(ratio);
+    this.renderer.setSize(this.width, this.height, false);
+    this.camera = new OrthographicCamera(
+      -this.width / 2,
+      this.width / 2,
+      this.height / 2,
+      -this.height / 2,
+      0.1,
+      10
+    );
+    this.camera.position.z = 1;
+    this.fluid.resize(this.width, this.height);
+
+    if (this.rebuild(playEntrance)) {
+      this.root.classList.add('is-live');
+      if (!playEntrance) this.entranceStartedAt = -Infinity;
     }
   }
 
-  tick = (now) => {
-    if (!this.isRunning) return;
-    this.rafId = requestAnimationFrame(this.tick);
+  bindEvents() {
+    this.root.addEventListener('pointerenter', this.handlePointer);
+    this.root.addEventListener('pointermove', this.handlePointer);
+    this.root.addEventListener('click', this.handlePointer);
+    this.root.addEventListener('pointerleave', () => {
+      this.hasPointer = false;
+      this.pointerX = this.pointerY = this.previousX = this.previousY = -9999;
+      this.boardTargetX = 0;
+      this.boardTargetY = 0;
+    });
 
-    const dt = Math.min(0.05, (now - this.lastTime) / 1000);
-    this.lastTime = now;
+    const resizeObserver = new ResizeObserver(() => {
+      if (!this.initialBuildComplete) return;
+      window.clearTimeout(this.resizeTimer);
+      this.resizeTimer = window.setTimeout(() => {
+        if (
+          Math.abs(Math.round(this.root.clientWidth) - this.width) < 2 &&
+          Math.abs(Math.round(this.root.clientHeight) - this.height) < 2
+        ) {
+          return;
+        }
+        this.resize(false);
+      }, 180);
+    });
+    resizeObserver.observe(this.root);
 
-    this.updateTilt();
-    this.fluid.step(now * 0.001, this.config.physics.gridDecay);
-    this.updateParticles(dt);
+    const intersectionObserver = new IntersectionObserver((entries) => {
+      this.inView = entries[0]?.isIntersecting ?? true;
+      if (this.inView) this.start();
+      else this.stop();
+    });
+    intersectionObserver.observe(this.root);
 
-    this.renderer.render(this.scene, this.camera);
-  };
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.stop();
+      else this.start();
+    });
 
-  updateTilt() {
-    const lerp = 0.08;
-    this.tilt.x += (this.tilt.targetX - this.tilt.x) * lerp;
-    this.tilt.y += (this.tilt.targetY - this.tilt.y) * lerp;
-    this.tilt.driftX += (this.tilt.targetDriftX - this.tilt.driftX) * lerp;
-    this.tilt.driftY += (this.tilt.targetDriftY - this.tilt.driftY) * lerp;
-
-    if (this.cardEl) {
-      this.cardEl.style.setProperty('--board-tilt-x', `${this.tilt.x.toFixed(3)}deg`);
-      this.cardEl.style.setProperty('--board-tilt-y', `${this.tilt.y.toFixed(3)}deg`);
-      this.cardEl.style.setProperty('--board-drift-x', `${this.tilt.driftX.toFixed(2)}px`);
-      this.cardEl.style.setProperty('--board-drift-y', `${this.tilt.driftY.toFixed(2)}px`);
-    }
-  }
-
-  updateParticles(dt) {
-    const count = this.particleCount;
-    if (!count) return;
-
-    const posArr = this.positionAttr.array;
-    const halfW = this.width * 0.5;
-    const halfH = this.height * 0.5;
-    const { introDuration } = this.config.physics;
-
-    if (this.introActive) {
-      this.introElapsed += dt;
-      const rawT = Math.min(1, this.introElapsed / introDuration);
-      const easeOut = 1 - Math.pow(1 - rawT, 3);
-
-      for (let i = 0; i < count; i++) {
-        const x = this.startX[i] + (this.homeX[i] - this.startX[i]) * easeOut;
-        const y = this.startY[i] + (this.homeY[i] - this.startY[i]) * easeOut;
-        this.posX[i] = x;
-        this.posY[i] = y;
-        posArr[i * 3 + 0] = x - halfW;
-        posArr[i * 3 + 1] = halfH - y;
-      }
-
-      if (rawT >= 1) {
-        this.introActive = false;
-      }
-      this.positionAttr.needsUpdate = true;
-      return;
-    }
-
-    const sampleVec = this.sampleVec;
-    const maxParticleSpeed = 30;
-    const drag = 0.90;
-
-    for (let i = 0; i < count; i++) {
-      let x = this.posX[i];
-      let y = this.posY[i];
-      let vx = this.velX[i];
-      let vy = this.velY[i];
-
-      this.fluid.sample(x, y, sampleVec);
-      const fx = sampleVec.x;
-      const fy = sampleVec.y;
-      const fluidMag = Math.hypot(fx, fy);
-
-      vx += fx * 0.11;
-      vy += fy * 0.11;
-
-      const speedSq = vx * vx + vy * vy;
-      if (speedSq > maxParticleSpeed * maxParticleSpeed) {
-        const s = maxParticleSpeed / Math.sqrt(speedSq);
-        vx *= s;
-        vy *= s;
-      }
-
-      vx *= drag;
-      vy *= drag;
-
-      // Speed-handoff elastic return: glide freely with fluid wake, then smoothly spring home once flow calms
-      let rb = this.returnBlend[i];
-      if (fluidMag > 0.55) {
-        rb *= 0.72;
-      } else if (speedSq < 5.0) {
-        rb = Math.min(1, rb + 0.045);
-      }
-      this.returnBlend[i] = rb;
-
-      const dxHome = this.homeX[i] - x;
-      const dyHome = this.homeY[i] - y;
-      const distHomeSq = dxHome * dxHome + dyHome * dyHome;
-
-      if (distHomeSq > 0.0025) {
-        const smooth = rb * rb * (3 - 2 * rb);
-        const springK = 0.006 + smooth * 0.115;
-        vx += dxHome * springK;
-        vy += dyHome * springK;
-      }
-
-      x += vx;
-      y += vy;
-
-      this.posX[i] = x;
-      this.posY[i] = y;
-      this.velX[i] = vx;
-      this.velY[i] = vy;
-
-      posArr[i * 3 + 0] = x - halfW;
-      posArr[i * 3 + 1] = halfH - y;
-    }
-
-    this.positionAttr.needsUpdate = true;
+    this.canvas.addEventListener('webglcontextlost', (event) => {
+      event.preventDefault();
+      this.stop();
+      this.root.classList.remove('is-live');
+    });
   }
 }
