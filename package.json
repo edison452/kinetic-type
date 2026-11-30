@@ -1,0 +1,19 @@
+{
+  "name": "kinetic-type",
+  "version": "1.0.0",
+  "private": false,
+  "description": "Interactive kinetic particle typography powered by Three.js and a 2D Eulerian fluid grid, easily customizable with your own text.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "text": "node scripts/set-text.mjs"
+  },
+  "dependencies": {
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "vite": "^6.2.0"
+  }
+}
