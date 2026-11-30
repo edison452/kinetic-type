@@ -1,6 +1,8 @@
 # KINETIC TYPE
 
-> **极简黑白交互式流体粒子文字** — 基于 Three.js 与 2D 流体压力传播网格，支持在终端中一行命令替换为你喜欢的任意中英文句子。
+纯黑色画布上的动能粒子排版。`Let nature take its course` 与 `and feel with your heart` 由数万个细腻像素颗粒组成；指针轻掠使画面微摆，并通过 2D 流体网格扰动字形、随后弹性回位。
+
+**KINETIC TYPE** 是一个独立的 Three.js / Vite 创意实验，不依赖任何前端框架、业务网站或外部数据，支持在终端中直接替换为你喜欢的任意中英文句子。
 
 🌐 **在线预览**：[https://edison452.github.io/kinetic-type/](https://edison452.github.io/kinetic-type/)
 
