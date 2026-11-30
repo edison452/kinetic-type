@@ -64,21 +64,9 @@ npm run dev
 * **恢复默认**：输入 `reset` 回车；
 * **退出服务**：输入 `q` 或按 `Ctrl + C`。
 
-### 方式二：独立命令行修改
+### 方式二：直接编辑 `index.html`（单一数据源）
 
-如果不想启动预览、只想直接修改源码文字，也可以单独运行：
-
-```bash
-# 一行命令直接修改
-npm run text -- "Let nature take its course" "and feel with your heart"
-
-# 或交互式逐行输入
-npm run text
-```
-
-### 方式三：直接编辑 `index.html`（单一数据源）
-
-程序直接以 [`index.html`](./index.html) 中的 `[data-particle-line]` 作为唯一文字来源，打开并修改以下几行后保存，浏览器同样会自动热更新：
+程序直接以 [`index.html`](./index.html) 中的 `[data-particle-line]` 作为唯一文字来源，在任意编辑器中打开并修改以下几行后保存，浏览器同样会自动热更新：
 
 ```html
 <div class="wordmark-source" data-particle-source>
@@ -87,17 +75,7 @@ npm run text
 </div>
 ```
 
-> 方式一（终端输入）和方式二（`npm run text`）本质上都会自动同步改写 `index.html`，三种方式完全互通、互不冲突。
-
----
-
-## 🌐 发布到你自己的 GitHub Pages
-
-项目已内置自动部署工作流 [`.github/workflows/deploy.yml`](./.github/workflows/deploy.yml)：
-
-1. Fork 或推送本仓库到你的 GitHub；
-2. 进入仓库 **Settings → Pages → Build and deployment**，将 **Source** 改为 **GitHub Actions**；
-3. 之后每次修改文字并 `git push` 到 `main` 分支，GitHub 会自动构建并更新你的在线预览页。
+> 方式一（终端输入）会自动同步改写 `index.html`，两种方式完全互通、互不冲突。
 
 ---
 
