@@ -3,6 +3,8 @@
 > **Interactive kinetic particle typography powered by Three.js and a 2D Eulerian fluid grid, easily customizable with your own text.**
 >
 > 基于 **Three.js** 与 **2D 欧拉流体网格** 打造的极简黑白动态粒子文字项目，支持在终端中一行指令替换为任意自定义字句。
+>
+> 🌐 **在线预览**：https://edison452.github.io/kinetic-type/
 
 ---
 
@@ -111,7 +113,6 @@ kinetic-type/
 
 ---
 
-## 🙏 灵感致谢与开源协议
+## 📄 开源协议
 
-* 创意与交互架构灵感源自 [7-an/voidtype](https://github.com/7-an/voidtype)。
-* 本项目采用 [MIT License](./LICENSE) 开源，欢迎自由下载、修改与分享。
+本项目采用 [MIT License](./LICENSE) 开源，欢迎自由下载、修改与分享。

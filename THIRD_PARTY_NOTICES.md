@@ -4,11 +4,9 @@ This project depends on [Three.js](https://threejs.org/) (MIT License).
 
 ## Fluid Grid & Kinetic Particle Model
 
-The 2D velocity-grid pressure-propagation and speed-handoff particle return model in
-`src/engine/FluidGrid.js` and `src/engine/ParticleWordmark.js` is adapted from:
-
-1. [7-an/voidtype](https://github.com/7-an/voidtype)
-2. `fluid.js` in [bancannabis/bancannabis.org](https://github.com/bancannabis/bancannabis.org/blob/main/src/static/js/fluid.js) (MIT License, Copyright (c) 2017 Johannes Werner)
+The 2D velocity-grid pressure-propagation model in
+`src/engine/FluidGrid.js` is adapted from `fluid.js` in
+[bancannabis/bancannabis.org](https://github.com/bancannabis/bancannabis.org/blob/main/src/static/js/fluid.js) (MIT License, Copyright (c) 2017 Johannes Werner).
 
 ```text
 MIT License
