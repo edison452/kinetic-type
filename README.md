@@ -80,19 +80,6 @@ npm run text
 
 ---
 
-## 📋 常用命令速查
-
-| 命令 | 说明 |
-| :--- | :--- |
-| `npm install` | 安装项目依赖（Three.js & Vite） |
-| `npm run dev` | 启动本地开发服务器（支持保存/改字后自动热更新） |
-| `npm run text` | 交互式修改页面文字（运行中请在新终端窗口执行） |
-| `npm run text -- "第一行" "第二行"` | 一行命令直接修改页面文字并触发热更新 |
-| `npm run build` | 打包生产环境静态文件到 `dist/` 目录 |
-| `npm run preview` | 本地预览 `dist/` 中的生产构建产物 |
-
----
-
 ## 🌐 发布到你自己的 GitHub Pages
 
 项目已内置自动部署工作流 [`.github/workflows/deploy.yml`](./.github/workflows/deploy.yml)：
