@@ -4,8 +4,6 @@
 
 **KINETIC TYPE** 是一个独立的 Three.js / Vite 创意实验，不依赖任何前端框架、业务网站或外部数据，支持在终端中直接替换为你喜欢的任意中英文句子。
 
-🌐 **在线预览**：[https://edison452.github.io/kinetic-type/](https://edison452.github.io/kinetic-type/)
-
 ---
 
 ## ✨ 项目简介与作用
