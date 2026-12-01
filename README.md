@@ -39,8 +39,6 @@ npm install
 npm run dev
 ```
 
-启动后，在浏览器打开终端显示的本地地址（默认 `http://localhost:5173`）即可体验交互效果。
-
 > **Windows PowerShell 提示**：如果系统禁止运行 `npm.ps1` 脚本，把命令中的 `npm` 换成 `npm.cmd`（例如 `npm.cmd install`、`npm.cmd run dev`），或改用 CMD / Git Bash 即可。
 
 ---
